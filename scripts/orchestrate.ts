@@ -14,9 +14,66 @@
 import { readFileSync, readdirSync, existsSync, mkdirSync, writeFileSync } from "fs";
 import { join, basename } from "path";
 import { $ } from "bun";
+import { spawn } from "child_process";
 
 const RESULTS_DIR = "results";
 const DEFAULT_MAX_PARALLEL = 5;
+
+// --- Agent abstraction ---
+
+type AgentType = 'claude' | 'pi' | 'kimi';
+
+function buildSpawnCommand(agent: AgentType, taskFile: string, resultPath: string): string[] {
+  const taskContent = `Read the task file at ${taskFile} and execute it. Write your result to ${resultPath}`;
+
+  switch (agent) {
+    case 'claude':
+      return [
+        'claude', '--print',
+        '--dangerously-skip-permissions',
+        '-p', taskContent
+      ];
+    case 'pi':
+      // pi -p "prompt" — non-interactive mode, prompt is positional after -p
+      return [
+        'pi',
+        '-p', taskContent
+      ];
+    case 'kimi':
+      // kimi --print -p "prompt" — print mode implies --yolo (auto-approve)
+      return [
+        'kimi',
+        '--print',
+        '-p', taskContent
+      ];
+  }
+}
+
+function detectAgentFromTask(taskFile: string): AgentType | null {
+  try {
+    const content = readFileSync(taskFile, "utf-8");
+    const match = content.match(/^agent:\s*(claude|pi|kimi)\s*$/m);
+    return match ? (match[1] as AgentType) : null;
+  } catch {
+    return null;
+  }
+}
+
+function resolveAgent(taskFile: string, defaultAgent: AgentType): AgentType {
+  return detectAgentFromTask(taskFile) || defaultAgent;
+}
+
+function spawnAgent(cmd: string[]): Promise<{ exitCode: number; stderr: string }> {
+  return new Promise((resolve) => {
+    const [bin, ...args] = cmd;
+    const proc = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'], cwd: process.cwd() });
+    let stderr = '';
+    proc.stderr.on('data', (data: Buffer) => { stderr += data.toString(); });
+    proc.on('close', (code) => {
+      resolve({ exitCode: code ?? 1, stderr });
+    });
+  });
+}
 
 interface Task {
   filename: string;
@@ -73,65 +130,56 @@ function parseExecutionOrder(tasksDir: string): Wave[] {
 async function executeTask(
   tasksDir: string,
   task: Task,
-  projectDir: string
-): Promise<{ taskId: string; success: boolean; duration: number }> {
+  projectDir: string,
+  defaultAgent: AgentType
+): Promise<{ taskId: string; success: boolean; duration: number; agent: AgentType }> {
   const taskFile = join(tasksDir, task.filename);
   const resultFile = join(RESULTS_DIR, `${task.taskId}-result.md`);
   const start = Date.now();
+  const agent = resolveAgent(taskFile, defaultAgent);
 
-  console.log(`  🚀 Starting ${task.taskId}: ${task.filename}`);
+  console.log(`  🚀 Starting ${task.taskId}: ${task.filename} [${agent}]`);
 
   try {
-    const taskContent = readFileSync(taskFile, "utf-8");
-
-    // Launch Claude agent with task content as prompt
-    const prompt = [
-      `You are executing a worker task. Read the task specification below and implement it.`,
-      `Working directory: ${projectDir}`,
-      ``,
-      `When complete, write your result report to: ${resultFile}`,
-      ``,
-      `--- TASK SPECIFICATION ---`,
-      taskContent,
-    ].join("\n");
-
-    const result =
-      await $`claude --print "${prompt}" --output-file ${resultFile}`.quiet();
+    const cmd = buildSpawnCommand(agent, taskFile, resultFile);
+    const result = await spawnAgent(cmd);
 
     const duration = (Date.now() - start) / 1000;
     const success = result.exitCode === 0;
 
     if (success) {
-      console.log(`  ✅ ${task.taskId} completed (${duration.toFixed(1)}s)`);
+      console.log(`  ✅ ${task.taskId} completed (${duration.toFixed(1)}s) [${agent}]`);
     } else {
-      console.log(`  ❌ ${task.taskId} failed (${duration.toFixed(1)}s)`);
+      console.log(`  ❌ ${task.taskId} failed (${duration.toFixed(1)}s) [${agent}]`);
       // Write failure result
       writeFileSync(
         resultFile,
         [
           `# ${task.taskId} — FAILED`,
           ``,
+          `Agent: ${agent}`,
           `Exit code: ${result.exitCode}`,
           `Duration: ${duration.toFixed(1)}s`,
           ``,
           `## Error Output`,
           "```",
-          result.stderr.toString(),
+          result.stderr,
           "```",
         ].join("\n")
       );
     }
 
-    return { taskId: task.taskId, success, duration };
+    return { taskId: task.taskId, success, duration, agent };
   } catch (error) {
     const duration = (Date.now() - start) / 1000;
-    console.log(`  ❌ ${task.taskId} errored (${duration.toFixed(1)}s)`);
+    console.log(`  ❌ ${task.taskId} errored (${duration.toFixed(1)}s) [${agent}]`);
 
     writeFileSync(
       resultFile,
       [
         `# ${task.taskId} — ERROR`,
         ``,
+        `Agent: ${agent}`,
         `Duration: ${duration.toFixed(1)}s`,
         ``,
         `## Error`,
@@ -141,7 +189,7 @@ async function executeTask(
       ].join("\n")
     );
 
-    return { taskId: task.taskId, success: false, duration };
+    return { taskId: task.taskId, success: false, duration, agent };
   }
 }
 
@@ -154,8 +202,10 @@ async function main() {
     maxParallelIdx >= 0
       ? parseInt(args[maxParallelIdx + 1])
       : DEFAULT_MAX_PARALLEL;
+  const defaultAgent: AgentType = (process.env.AGENT as AgentType) || 'claude';
 
   console.log(`\n🔄 Agile Distributor — Orchestrator\n`);
+  console.log(`🤖 Default agent: ${defaultAgent}`);
 
   // Parse execution order
   const waves = parseExecutionOrder(tasksDir);
@@ -187,7 +237,7 @@ async function main() {
   mkdirSync(RESULTS_DIR, { recursive: true });
 
   const projectDir = process.cwd();
-  const allResults: { taskId: string; success: boolean; duration: number }[] =
+  const allResults: { taskId: string; success: boolean; duration: number; agent: AgentType }[] =
     [];
   const startTime = Date.now();
 
@@ -205,7 +255,7 @@ async function main() {
 
     for (const batch of batches) {
       const results = await Promise.all(
-        batch.map((task) => executeTask(tasksDir, task, projectDir))
+        batch.map((task) => executeTask(tasksDir, task, projectDir, defaultAgent))
       );
       allResults.push(...results);
 
@@ -255,11 +305,11 @@ async function main() {
       ``,
       `## Results`,
       ``,
-      `| Task | Status | Duration |`,
-      `|------|--------|----------|`,
+      `| Task | Agent | Status | Duration |`,
+      `|------|-------|--------|----------|`,
       ...allResults.map(
         (r) =>
-          `| ${r.taskId} | ${r.success ? "✅" : "❌"} | ${r.duration.toFixed(1)}s |`
+          `| ${r.taskId} | ${r.agent} | ${r.success ? "✅" : "❌"} | ${r.duration.toFixed(1)}s |`
       ),
     ].join("\n")
   );
