@@ -118,7 +118,7 @@ claude --plugin-dir /path/to/agile-distributor
 ### Production
 
 ```bash
-/plugin marketplace add lighto/agile-distributor
+/plugin marketplace add anurag-arjun/agile-distributor
 /plugin install agile-distributor
 /plugin enable agile-distributor
 ```
