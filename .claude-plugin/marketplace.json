@@ -1,0 +1,25 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "anurag-arjun-agile-distributor",
+  "description": "Decomposes plans into distributable task work packets for parallel agent execution",
+  "version": "1.0.0",
+  "owner": {
+    "name": "Anurag Arjun",
+    "url": "https://github.com/anurag-arjun"
+  },
+  "plugins": [
+    {
+      "name": "agile-distributor",
+      "description": "Decomposes plans into distributable task work packets for parallel agent execution. Pairs with deep-plan for discovery and deep-project for decomposition.",
+      "version": "1.0.0",
+      "author": {
+        "name": "anurag-arjun",
+        "url": "https://github.com/anurag-arjun"
+      },
+      "source": "./",
+      "category": "development",
+      "homepage": "https://github.com/anurag-arjun/agile-distributor",
+      "tags": ["planning", "decomposition", "parallel-execution", "task-distribution", "agile"]
+    }
+  ]
+}
