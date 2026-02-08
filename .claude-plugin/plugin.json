@@ -1,0 +1,8 @@
+{
+  "name": "agile-distributor",
+  "description": "Decomposes plans into distributable task work packets for parallel agent execution. Pairs with deep-plan for discovery and deep-project for decomposition.",
+  "version": "1.0.0",
+  "author": {
+    "name": "lighto"
+  }
+}
