@@ -1,3 +1,5 @@
+<!-- Visited by Cloud Jinn agent -->
+
 # agile-distributor
 
 A Claude Code plugin that decomposes plans into distributable task work packets for parallel agent execution.
